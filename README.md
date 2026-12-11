@@ -59,8 +59,7 @@ curl http://127.0.0.1:8799/health
 
 ### Discord
 
-1. Create an application at https://discord.com/developers/applications and copy its Application ID. Name it `arzxsh`, that name is what shows after "Listening to".
-2. Run with `DISCORD_CLIENT_ID=<your application id> python3 -m arzxsh_presence.server`. Without an ID the bridge still runs; Discord stays disabled and the startup log and `GET /health` say why.
+No setup needed: the bridge ships with the official arzxsh Discord application ID as the default, so Rich Presence works out of the box while Discord desktop is running. The name and icon shown after "Listening to" come from that Discord application. To use your own application instead, create one at https://discord.com/developers/applications, name it `arzxsh`, and run with `DISCORD_CLIENT_ID=<your application id>`. Set `DISCORD_CLIENT_ID=` (empty) to disable Discord entirely. `DISCORD_PUBLIC_KEY` is recorded in config for future interactions support; Rich Presence IPC does not use it, and no bot token or client secret is ever needed.
 3. Discord desktop must be running on the same machine. The adapter finds the `discord-ipc-0..9` socket, handshakes, and reconnects automatically if Discord restarts.
 
 ### Instagram (opt-in, read the warning above)
@@ -92,11 +91,34 @@ Set `LASTFM_API_KEY`, `LASTFM_API_SECRET`, `LASTFM_SESSION_KEY` from https://www
 | `ARZXSH_PRESENCE_HOST` | `127.0.0.1` | Bind address. Non-localhost requires a token. |
 | `ARZXSH_PRESENCE_PORT` | `8799` | Bind port. |
 | `ARZXSH_PRESENCE_TOKEN` | empty | If set, requests need `X-Presence-Token` header. |
-| `DISCORD_CLIENT_ID` | empty | Discord application ID. Empty disables Discord. |
+| `DISCORD_CLIENT_ID` | arzxsh app ID | Discord application ID. Empty disables Discord. |
+| `DISCORD_PUBLIC_KEY` | arzxsh app key | Recorded for future interactions support; unused by Rich Presence. |
+| `ARZXSH_IG_AUDIENCE` | `followers` | Note audience: `followers` (mutual followers) or `close_friends`. Clients can override per event with `ig_audience`. |
 | `ARZXSH_IG_SESSION_FILE` | empty | Path to your instagrapi session file. |
 | `ARZXSH_IG_DRY_RUN` | `1` | `0` enables real Note posting. |
 | `ARZXSH_IG_MIN_INTERVAL` | `180` | Minimum seconds between Notes, floor 60. |
 | `LASTFM_API_KEY` / `LASTFM_API_SECRET` / `LASTFM_SESSION_KEY` | empty | Last.fm credentials. |
+
+## Privacy controls
+
+Presence is opt-in in arzxsh settings (off by default), with per-service toggles for Discord, Instagram, and Last.fm sent in each event's `services` field. Turning a service off also clears its current activity.
+
+Hide anytime, from Now Playing in arzxsh or directly against the bridge:
+
+```sh
+curl -X POST http://127.0.0.1:8799/hide -H 'Content-Type: application/json' \
+  -d '{"scope":"song","title":"Song","artist":"Artist"}'
+curl -X POST http://127.0.0.1:8799/hide -H 'Content-Type: application/json' -d '{"scope":"hour"}'
+curl -X POST http://127.0.0.1:8799/hide -H 'Content-Type: application/json' -d '{"scope":"session"}'
+curl -X POST http://127.0.0.1:8799/unhide -H 'Content-Type: application/json' -d '{}'
+```
+
+- `song`: that track is never posted; hiding clears Discord activity immediately and deletes the Instagram Note if one was posted. The next different track ends the hide.
+- `hour`: nothing is posted for one hour (or `duration_s` seconds, max 24 hours).
+- `session`: private session, nothing is posted until `/unhide`.
+- Instagram Note audience is `followers` (mutual followers) or `close_friends`, via `ARZXSH_IG_AUDIENCE` or the client's privacy settings. If a Note delete ever fails, the Note expires on its own within 24 hours.
+- Last.fm scrobbles already sent cannot be removed by the bridge; hiding suppresses future ones. Delete past scrobbles on last.fm if needed.
+- `GET /health` reports the current privacy state.
 
 ## Security notes
 

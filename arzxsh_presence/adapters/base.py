@@ -12,5 +12,8 @@ class Adapter:
     def flush(self):
         return None
 
+    def hide(self):
+        return "hidden"
+
     def close(self):
         pass

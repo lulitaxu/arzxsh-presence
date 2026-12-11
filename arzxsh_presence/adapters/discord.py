@@ -123,6 +123,11 @@ class DiscordAdapter(Adapter):
                     return "discord ipc error"
         return "discord ipc error"
 
+    def hide(self):
+        from ..events import NowPlayingEvent
+
+        return self.handle(NowPlayingEvent(type="stopped"))
+
     def close(self):
         if self._sock is not None:
             try:

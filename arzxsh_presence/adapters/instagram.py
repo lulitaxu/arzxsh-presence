@@ -21,10 +21,13 @@ def format_note(title, artist):
 class InstagramAdapter(Adapter):
     name = "instagram"
 
-    def __init__(self, session_file=None, dry_run=True, min_interval=DEFAULT_MIN_INTERVAL, clock=time.time):
+    def __init__(self, session_file=None, dry_run=True, min_interval=DEFAULT_MIN_INTERVAL,
+                 audience=None, clock=time.time):
         self.session_file = session_file or os.environ.get("ARZXSH_IG_SESSION_FILE", "")
         self.dry_run = dry_run
         self.min_interval = max(60, int(min_interval))
+        raw_audience = audience or os.environ.get("ARZXSH_IG_AUDIENCE", "followers")
+        self.audience = raw_audience if raw_audience in ("followers", "close_friends") else "followers"
         self.clock = clock
         self.enabled = bool(self.session_file) or dry_run
         self.disabled_reason = "" if self.enabled else "no session file configured and dry-run is off"
@@ -32,6 +35,7 @@ class InstagramAdapter(Adapter):
         self._last_track_key = None
         self._pending = None
         self._client = None
+        self._last_note_id = None
         self._lock = threading.Lock()
 
     def _disable(self, reason):
@@ -67,8 +71,20 @@ class InstagramAdapter(Adapter):
             return self._disable("instagrapi is not installed; pip install instagrapi")
         except Exception as exc:
             return self._disable(f"session could not be loaded ({type(exc).__name__}); re-run setup")
+        audience_name = getattr(event, "ig_audience", "") or self.audience
         try:
-            client.create_note(note)
+            try:
+                from instagrapi.mixins.note import NoteAudience
+
+                audience = (
+                    NoteAudience.CLOSE_FRIENDS
+                    if audience_name == "close_friends"
+                    else NoteAudience.MUTUAL_FOLLOWERS
+                )
+            except Exception:
+                audience = 1 if audience_name == "close_friends" else 0
+            created = client.create_note(note, audience=audience)
+            self._last_note_id = getattr(created, "id", None)
         except Exception as exc:
             if any(marker in type(exc).__name__.lower() for marker in AUTH_ERROR_MARKERS):
                 return self._disable(f"session rejected ({type(exc).__name__}); re-run setup")
@@ -107,3 +123,21 @@ class InstagramAdapter(Adapter):
                 return None
             self._pending = None
             return self._post(event, now)
+
+
+    def hide(self):
+        with self._lock:
+            self._pending = None
+            if self.dry_run:
+                self._last_track_key = None
+                return "dry-run: note would be deleted and updates stopped"
+            if self._last_note_id is None:
+                return "no posted note to delete; updates stopped"
+            try:
+                client = self._load_client()
+                client.delete_note(self._last_note_id)
+            except Exception as exc:
+                return f"note delete failed ({type(exc).__name__}); it expires within 24 hours"
+            self._last_note_id = None
+            self._last_track_key = None
+            return "note deleted"

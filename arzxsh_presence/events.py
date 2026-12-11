@@ -35,6 +35,8 @@ class NowPlayingEvent:
     started_at: float = field(default_factory=time.time)
     duration_ms: int = 0
     source: str = "unknown"
+    services: dict = field(default_factory=dict)
+    ig_audience: str = ""
 
     @property
     def track_key(self):
@@ -58,6 +60,17 @@ class NowPlayingEvent:
             raise EventError("duration_ms must be an integer")
         if duration_ms < 0 or duration_ms > 24 * 60 * 60 * 1000:
             raise EventError("duration_ms out of range")
+        raw_services = data.get("services") or {}
+        if not isinstance(raw_services, dict):
+            raise EventError("services must be an object")
+        services = {
+            name: bool(raw_services[name])
+            for name in ("discord", "instagram", "lastfm")
+            if name in raw_services
+        }
+        ig_audience = data.get("ig_audience") or ""
+        if ig_audience not in ("", "followers", "close_friends"):
+            raise EventError("ig_audience must be followers or close_friends")
         cover_url = _clean_text(data.get("cover_url"), "cover_url")
         if cover_url and not cover_url.startswith(("https://", "http://")):
             raise EventError("cover_url must be http(s)")
@@ -70,6 +83,8 @@ class NowPlayingEvent:
             started_at=float(started_at),
             duration_ms=duration_ms,
             source=source,
+            services=services,
+            ig_audience=ig_audience,
         )
 
     def to_dict(self):
@@ -82,4 +97,6 @@ class NowPlayingEvent:
             "started_at": self.started_at,
             "duration_ms": self.duration_ms,
             "source": self.source,
+            "services": self.services,
+            "ig_audience": self.ig_audience,
         }

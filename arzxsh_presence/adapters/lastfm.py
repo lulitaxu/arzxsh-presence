@@ -59,3 +59,7 @@ class LastFmAdapter(Adapter):
             return f"lastfm error: {type(exc).__name__}"
         self._last_track_key = event.track_key
         return "ok"
+
+
+    def hide(self):
+        return "past scrobbles cannot be removed here; future plays are suppressed by the bridge"

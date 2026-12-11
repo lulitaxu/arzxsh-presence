@@ -1,6 +1,6 @@
 # arzxsh integration notes
 
-How each arzxsh client should report track changes to arzxsh-presence. Not yet wired into arzxsh; this is the plan. ALL-PLATFORM parity rule applies: the feature ships on Android, desktop, and CLI together, or the gap is named.
+How each arzxsh client reports track changes to arzxsh-presence. Wired into arzxsh Android, desktop (Flatpak), and CLI with a Listening presence privacy section in Settings on each: master toggle (off by default), per-service toggles, note audience, private session, hide this song, hide for 1 hour. Now Playing on Android and desktop also has Hide this song and Private session controls. ALL-PLATFORM parity rule applies: the feature ships on Android, desktop, and CLI together, or the gap is named.
 
 ## Contract
 

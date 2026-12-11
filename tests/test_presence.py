@@ -9,6 +9,7 @@ from arzxsh_presence.adapters.discord import DiscordAdapter, build_activity, bui
 from arzxsh_presence.adapters.instagram import NOTE_LIMIT, InstagramAdapter, format_note
 from arzxsh_presence.adapters.lastfm import LastFmAdapter, api_signature
 from arzxsh_presence.events import EventError, NowPlayingEvent
+from arzxsh_presence.server import DEFAULT_DISCORD_CLIENT_ID, PrivacyState, discord_client_id
 
 
 def playing(title="Song", artist="Artist", **extra):
@@ -160,3 +161,56 @@ class LastFmTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PrivacyTests(unittest.TestCase):
+    def test_hidden_song_never_posted_and_clears_on_next_track(self):
+        privacy = PrivacyState(clock=lambda: 1000.0)
+        privacy.hide("song", "secret|artist")
+        self.assertTrue(privacy.suppresses(playing(title="Secret")))
+        self.assertFalse(privacy.suppresses(playing(title="Other")))
+        self.assertFalse(privacy.suppresses(playing(title="Secret")))
+
+    def test_hide_for_an_hour(self):
+        clock = [1000.0]
+        privacy = PrivacyState(clock=lambda: clock[0])
+        privacy.hide("hour")
+        self.assertTrue(privacy.suppresses(playing()))
+        clock[0] += 3601
+        self.assertFalse(privacy.suppresses(playing()))
+
+    def test_private_session_until_unhide(self):
+        privacy = PrivacyState(clock=lambda: 1000.0)
+        privacy.hide("session")
+        self.assertTrue(privacy.suppresses(playing()))
+        privacy.unhide()
+        self.assertFalse(privacy.suppresses(playing()))
+
+    def test_pause_not_suppressed(self):
+        privacy = PrivacyState(clock=lambda: 1000.0)
+        privacy.hide("session")
+        event = NowPlayingEvent.from_dict({"type": "paused", "title": "Song"})
+        self.assertFalse(privacy.suppresses(event))
+
+    def test_instagram_hide_clears_queue(self):
+        clock = [1000.0]
+        adapter = InstagramAdapter(dry_run=True, min_interval=180, clock=lambda: clock[0])
+        adapter.handle(playing(title="One"))
+        clock[0] += 30
+        adapter.handle(playing(title="Two"))
+        self.assertIn("deleted", adapter.hide())
+        clock[0] += 1000
+        self.assertIsNone(adapter.flush())
+
+    def test_services_and_audience_validation(self):
+        event = playing(services={"discord": False, "instagram": True, "evil": True},
+                        ig_audience="close_friends")
+        self.assertEqual(event.services, {"discord": False, "instagram": True})
+        self.assertEqual(event.ig_audience, "close_friends")
+        with self.assertRaises(EventError):
+            playing(ig_audience="everyone")
+
+    def test_default_discord_client_id(self):
+        self.assertEqual(discord_client_id(), DEFAULT_DISCORD_CLIENT_ID)
+        adapter = DiscordAdapter(DEFAULT_DISCORD_CLIENT_ID)
+        self.assertTrue(adapter.enabled)
