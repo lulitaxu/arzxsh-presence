@@ -1,0 +1,127 @@
+import hashlib
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from arzxsh_presence.adapters.discord import build_activity, build_set_activity
+from arzxsh_presence.adapters.instagram import NOTE_LIMIT, InstagramAdapter, format_note
+from arzxsh_presence.adapters.lastfm import LastFmAdapter, api_signature
+from arzxsh_presence.events import EventError, NowPlayingEvent
+
+
+def playing(title="Song", artist="Artist", **extra):
+    return NowPlayingEvent.from_dict({"type": "playing", "title": title, "artist": artist, **extra})
+
+
+class EventTests(unittest.TestCase):
+    def test_valid_event(self):
+        event = playing(album="Album", duration_ms=200000, source="desktop")
+        self.assertEqual(event.track_key, "song|artist")
+        self.assertEqual(event.to_dict()["album"], "Album")
+
+    def test_title_required_when_playing(self):
+        with self.assertRaises(EventError):
+            NowPlayingEvent.from_dict({"type": "playing", "artist": "A"})
+
+    def test_bad_type_rejected(self):
+        with self.assertRaises(EventError):
+            NowPlayingEvent.from_dict({"type": "explode", "title": "S"})
+
+    def test_bad_cover_url_rejected(self):
+        with self.assertRaises(EventError):
+            playing(cover_url="javascript:alert(1)")
+
+    def test_unknown_source_normalized(self):
+        self.assertEqual(playing(source="evil").source, "unknown")
+
+
+class NoteFormatTests(unittest.TestCase):
+    def test_short_note(self):
+        self.assertEqual(format_note("Song", "Artist"), "\U0001f3a7 Song - Artist")
+
+    def test_truncation_at_limit(self):
+        note = format_note("x" * 100, "y" * 100)
+        self.assertLessEqual(len(note), NOTE_LIMIT)
+        self.assertTrue(note.endswith("\u2026"))
+
+    def test_no_artist(self):
+        self.assertEqual(format_note("Song", ""), "\U0001f3a7 Song")
+
+
+class InstagramAdapterTests(unittest.TestCase):
+    def make_adapter(self):
+        clock = [1000.0]
+        adapter = InstagramAdapter(dry_run=True, min_interval=180, clock=lambda: clock[0])
+        return adapter, clock
+
+    def test_dry_run_posts_nothing(self):
+        adapter, _ = self.make_adapter()
+        result = adapter.handle(playing())
+        self.assertTrue(result.startswith("dry-run"))
+
+    def test_dedupe_same_track(self):
+        adapter, clock = self.make_adapter()
+        adapter.handle(playing())
+        clock[0] += 1000
+        self.assertEqual(adapter.handle(playing()), "duplicate")
+
+    def test_rate_limit(self):
+        adapter, clock = self.make_adapter()
+        adapter.handle(playing(title="One"))
+        clock[0] += 30
+        self.assertEqual(adapter.handle(playing(title="Two")), "rate limited")
+        clock[0] += 200
+        self.assertTrue(adapter.handle(playing(title="Two")).startswith("dry-run"))
+
+    def test_pause_ignored(self):
+        adapter, _ = self.make_adapter()
+        event = NowPlayingEvent.from_dict({"type": "paused", "title": "Song"})
+        self.assertEqual(adapter.handle(event), "ignored")
+
+    def test_min_interval_floor(self):
+        adapter = InstagramAdapter(dry_run=True, min_interval=5)
+        self.assertGreaterEqual(adapter.min_interval, 60)
+
+
+class DiscordPayloadTests(unittest.TestCase):
+    def test_activity_shape(self):
+        event = playing(album="Album", cover_url="https://example.com/c.jpg",
+                        started_at=1700000000.0, duration_ms=180000)
+        activity = build_activity(event)
+        self.assertEqual(activity["type"], 2)
+        self.assertEqual(activity["details"], "Song")
+        self.assertEqual(activity["state"], "Artist")
+        self.assertEqual(activity["timestamps"]["start"], 1700000000000)
+        self.assertEqual(activity["timestamps"]["end"], 1700000180000)
+        self.assertEqual(activity["assets"]["large_image"], "https://example.com/c.jpg")
+        self.assertEqual(activity["assets"]["large_text"], "Album")
+
+    def test_pause_clears_activity(self):
+        event = NowPlayingEvent.from_dict({"type": "paused", "title": "Song"})
+        payload = build_set_activity(event, pid=123)
+        self.assertEqual(payload["cmd"], "SET_ACTIVITY")
+        self.assertEqual(payload["args"]["pid"], 123)
+        self.assertIsNone(payload["args"]["activity"])
+        self.assertTrue(payload["nonce"])
+
+
+class LastFmTests(unittest.TestCase):
+    def test_signature(self):
+        params = {"method": "track.scrobble", "api_key": "KEY", "artist": "A", "track": "T"}
+        expected = hashlib.md5(b"api_keyKEYartistAmethodtrack.scrobbletrackTSECRET").hexdigest()
+        self.assertEqual(api_signature(params, "SECRET"), expected)
+
+    def test_signature_ignores_format(self):
+        params = {"method": "m", "format": "json"}
+        self.assertEqual(api_signature(params, "S"), api_signature({"method": "m"}, "S"))
+
+    def test_disabled_without_keys(self):
+        adapter = LastFmAdapter(api_key="", api_secret="", session_key="")
+        self.assertFalse(adapter.enabled)
+        self.assertEqual(adapter.handle(playing()), "disabled")
+
+
+if __name__ == "__main__":
+    unittest.main()
