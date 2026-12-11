@@ -43,7 +43,7 @@ The receiver is Python standard library only, zero dependencies. Adapters are in
 Requires Python 3.10+.
 
 ```sh
-git clone <this repo>
+git clone https://github.com/lulitaxu/arzxsh-presence
 cd arzxsh-presence
 python3 -m arzxsh_presence.server
 ```
@@ -60,23 +60,26 @@ curl http://127.0.0.1:8799/health
 ### Discord
 
 1. Create an application at https://discord.com/developers/applications and copy its Application ID. Name it `arzxsh`, that name is what shows after "Listening to".
-2. Run with `DISCORD_CLIENT_ID=<your application id> python3 -m arzxsh_presence.server`.
+2. Run with `DISCORD_CLIENT_ID=<your application id> python3 -m arzxsh_presence.server`. Without an ID the bridge still runs; Discord stays disabled and the startup log and `GET /health` say why.
 3. Discord desktop must be running on the same machine. The adapter finds the `discord-ipc-0..9` socket, handshakes, and reconnects automatically if Discord restarts.
 
 ### Instagram (opt-in, read the warning above)
 
 1. `pip install instagrapi` (only needed for this adapter).
-2. Create a session file yourself, once, interactively. Never commit it, never share it, it is a full login to your account:
+2. Create a session file yourself, once, interactively, on your own machine:
 
-```python
-from instagrapi import Client
-client = Client()
-client.login("your_username", "your_password")
-client.dump_settings("ig-session.json")
+```sh
+python3 scripts/setup_instagram_session.py
 ```
 
+It reads your password with hidden input, uses it once to log in, never stores it, and saves only the session file (chmod 600). Never commit or share that file; it is a full login to your account.
+
 3. Run with `ARZXSH_IG_SESSION_FILE=/path/to/ig-session.json`. Dry-run stays ON until you explicitly set `ARZXSH_IG_DRY_RUN=0`. In dry-run the adapter logs what it would post and touches nothing.
-4. Safety rails, always on: minimum 180 seconds between Notes (configurable via `ARZXSH_IG_MIN_INTERVAL`, floor 60), only on track change, same track never re-posted, 60 character truncation. Notes expire on their own after 24 hours; pause/stop does not delete the Note, it just stops updating it.
+4. Safety rails, always on: minimum 180 seconds between Notes (configurable via `ARZXSH_IG_MIN_INTERVAL`, floor 60), only on track change, same track never re-posted, 60 character truncation. Fast skipping queues only the latest track; stale tracks are dropped and the queued one posts when the interval passes. Pause/stop clears the queue. If instagrapi is missing or the session file is missing, unloadable, or rejected, the adapter disables itself cleanly and the bridge keeps running; `GET /health` reports the reason. Notes expire on their own after 24 hours; pause/stop does not delete the Note, it just stops updating it.
+
+### Android on your LAN
+
+The phone cannot reach a bridge on your laptop's localhost. Run the bridge bound to your LAN with a token (`ARZXSH_PRESENCE_HOST=0.0.0.0 ARZXSH_PRESENCE_TOKEN=<long random>`), then set the bridge URL in arzxsh Android settings. Android blocks cleartext HTTP except to `*.local` hostnames and localhost, so use your laptop's mDNS name (for example `http://your-laptop.local:8799`) rather than a raw LAN IP, or put the bridge behind HTTPS. Always set a token for LAN binds; the bridge refuses a non-localhost bind without one.
 
 ### Last.fm (optional)
 

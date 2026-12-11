@@ -65,6 +65,7 @@ class DiscordAdapter(Adapter):
     def __init__(self, client_id):
         self.client_id = str(client_id or "").strip()
         self.enabled = bool(self.client_id)
+        self.disabled_reason = "" if self.enabled else "DISCORD_CLIENT_ID not set; create an app named arzxsh at discord.com/developers/applications"
         self._sock = None
         self._last_connect_attempt = 0.0
 
@@ -108,7 +109,7 @@ class DiscordAdapter(Adapter):
 
     def handle(self, event):
         if not self.enabled:
-            return "disabled"
+            return f"disabled: {self.disabled_reason}"
         for attempt in range(2):
             if self._sock is None and not self._connect():
                 return "discord not reachable"

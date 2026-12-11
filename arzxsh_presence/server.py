@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .adapters.discord import DiscordAdapter
@@ -38,7 +40,13 @@ def make_handler(adapters, token=""):
 
         def do_GET(self):
             if self.path == "/health":
-                self._reply(200, {"ok": True, "adapters": {a.name: a.enabled for a in adapters}})
+                self._reply(200, {
+                    "ok": True,
+                    "adapters": {a.name: a.enabled for a in adapters},
+                    "disabled_reasons": {
+                        a.name: a.disabled_reason for a in adapters if not a.enabled and a.disabled_reason
+                    },
+                })
             else:
                 self._reply(404, {"ok": False, "error": "not found"})
 
@@ -78,14 +86,29 @@ def main():
         raise SystemExit("refusing non-localhost bind without ARZXSH_PRESENCE_TOKEN")
     adapters = default_adapters()
     server = ThreadingHTTPServer((host, port), make_handler(adapters, token))
+    stop_flush = threading.Event()
+
+    def flush_loop():
+        while not stop_flush.wait(2):
+            for adapter in adapters:
+                try:
+                    result = adapter.flush()
+                except Exception:
+                    result = None
+                if result:
+                    print(f"  {adapter.name}: {result}", flush=True)
+
+    threading.Thread(target=flush_loop, daemon=True).start()
     print(f"arzxsh-presence listening on http://{host}:{port}")
     for adapter in adapters:
-        print(f"  {adapter.name}: {'enabled' if adapter.enabled else 'disabled'}")
+        state = "enabled" if adapter.enabled else f"disabled ({adapter.disabled_reason})"
+        print(f"  {adapter.name}: {state}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        stop_flush.set()
         for adapter in adapters:
             adapter.close()
         server.server_close()

@@ -23,6 +23,7 @@ class LastFmAdapter(Adapter):
         self.api_secret = api_secret or os.environ.get("LASTFM_API_SECRET", "")
         self.session_key = session_key or os.environ.get("LASTFM_SESSION_KEY", "")
         self.enabled = bool(self.api_key and self.api_secret and self.session_key)
+        self.disabled_reason = "" if self.enabled else "Last.fm keys not set"
         self._last_track_key = None
 
     def build_scrobble_params(self, event):

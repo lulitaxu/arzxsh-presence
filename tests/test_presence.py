@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from arzxsh_presence.adapters.discord import build_activity, build_set_activity
+from arzxsh_presence.adapters.discord import DiscordAdapter, build_activity, build_set_activity
 from arzxsh_presence.adapters.instagram import NOTE_LIMIT, InstagramAdapter, format_note
 from arzxsh_presence.adapters.lastfm import LastFmAdapter, api_signature
 from arzxsh_presence.events import EventError, NowPlayingEvent
@@ -67,13 +67,40 @@ class InstagramAdapterTests(unittest.TestCase):
         clock[0] += 1000
         self.assertEqual(adapter.handle(playing()), "duplicate")
 
-    def test_rate_limit(self):
+    def test_rate_limit_queues_latest_only(self):
         adapter, clock = self.make_adapter()
         adapter.handle(playing(title="One"))
         clock[0] += 30
-        self.assertEqual(adapter.handle(playing(title="Two")), "rate limited")
+        self.assertTrue(adapter.handle(playing(title="Two")).startswith("queued"))
+        clock[0] += 30
+        self.assertTrue(adapter.handle(playing(title="Three")).startswith("queued"))
+        self.assertIsNone(adapter.flush())
         clock[0] += 200
-        self.assertTrue(adapter.handle(playing(title="Two")).startswith("dry-run"))
+        result = adapter.flush()
+        self.assertIn("Three", result)
+        self.assertNotIn("Two", result)
+        self.assertIsNone(adapter.flush())
+
+    def test_pause_clears_queued_track(self):
+        adapter, clock = self.make_adapter()
+        adapter.handle(playing(title="One"))
+        clock[0] += 30
+        adapter.handle(playing(title="Two"))
+        adapter.handle(NowPlayingEvent.from_dict({"type": "paused", "title": "Two"}))
+        clock[0] += 1000
+        self.assertIsNone(adapter.flush())
+
+    def test_missing_session_self_disables(self):
+        adapter = InstagramAdapter(session_file="/nonexistent/ig-session.json", dry_run=False)
+        result = adapter.handle(playing())
+        self.assertFalse(adapter.enabled)
+        self.assertIn("session file not found", result)
+        self.assertIn("disabled", adapter.handle(playing(title="Other")))
+
+    def test_no_session_and_no_dry_run_disabled(self):
+        adapter = InstagramAdapter(session_file="", dry_run=False)
+        self.assertFalse(adapter.enabled)
+        self.assertTrue(adapter.disabled_reason)
 
     def test_pause_ignored(self):
         adapter, _ = self.make_adapter()
@@ -105,6 +132,14 @@ class DiscordPayloadTests(unittest.TestCase):
         self.assertEqual(payload["args"]["pid"], 123)
         self.assertIsNone(payload["args"]["activity"])
         self.assertTrue(payload["nonce"])
+
+
+class DiscordDisabledTests(unittest.TestCase):
+    def test_missing_client_id_disables_with_reason(self):
+        adapter = DiscordAdapter("")
+        self.assertFalse(adapter.enabled)
+        self.assertIn("DISCORD_CLIENT_ID", adapter.disabled_reason)
+        self.assertIn("disabled", adapter.handle(playing()))
 
 
 class LastFmTests(unittest.TestCase):
